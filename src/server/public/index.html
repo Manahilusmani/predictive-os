@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Predictive OS Dashboard</title>
+<script src="chart.umd.js"></script>
+<style>
+ body{font-family:sans-serif;margin:16px;background:#111;color:#eee}
+ .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+ .card{background:#1e1e1e;padding:10px;border-radius:8px}
+ pre{height:150px;overflow:auto;font-size:12px;margin:0}
+</style></head><body>
+<h2>Predictive OS Dashboard</h2>
+<div class="grid">
+ <div class="card"><canvas id="cpu"></canvas></div>
+ <div class="card"><canvas id="mem"></canvas></div>
+ <div class="card"><canvas id="paging"></canvas></div>
+ <div class="card"><canvas id="psi"></canvas></div>
+ <div class="card"><canvas id="pred"></canvas></div>
+ <div class="card"><canvas id="next"></canvas></div>
+ <div class="card"><h4>Action log</h4><pre id="actions"></pre></div>
+ <div class="card"><h4>Preload log</h4><pre id="preloads"></pre></div>
+ <div class="card"><h4>Counters</h4><pre id="counters"></pre></div>
+</div>
+<script>
+const N = 60;
+function mk(id, title, names, colors) {
+  return new Chart(document.getElementById(id), {
+    type: 'line',
+    data: { labels: [], datasets: names.map((n, i) => ({
+      label: n, data: [], borderColor: colors[i], tension: .3, pointRadius: 0 })) },
+    options: { animation: false, plugins: { title: { display: true, text: title } },
+               scales: { y: { beginAtZero: true } } }
+  });
+}
+const cpu = mk('cpu', 'CPU %', ['cpu'], ['#4fc3f7']);
+const mem = mk('mem', 'Memory used %', ['used'], ['#81c784']);
+const pag = mk('paging', 'Paging (per sec)', ['major faults', 'swap in', 'swap out'], ['#ffb74d', '#e57373', '#ba68c8']);
+const psi = mk('psi', 'Memory pressure (PSI avg10)', ['psi'], ['#f06292']);
+const prd = mk('pred', 'Predicted vs Actual memory %', ['actual', 'predicted'], ['#81c784', '#fff176']);
+const nxt = new Chart(document.getElementById('next'), {
+  type: 'bar',
+  data: { labels: [], datasets: [{ label: 'probability', data: [], backgroundColor: '#4fc3f7' }] },
+  options: { animation: false, plugins: { title: { display: true, text: 'Next-app probabilities' } },
+             scales: { y: { beginAtZero: true, max: 1 } } }
+});
+function push(ch, label, vals) {
+  ch.data.labels.push(label);
+  vals.forEach((v, i) => ch.data.datasets[i].data.push(v));
+  if (ch.data.labels.length > N) {
+    ch.data.labels.shift();
+    ch.data.datasets.forEach(d => d.data.shift());
+  }
+  ch.update();
+}
+async function tick() {
+  try {
+    const m = await (await fetch('/api/metrics')).json();
+    const t = new Date().toLocaleTimeString();
+    push(cpu, t, [m.cpu]);
+    push(mem, t, [m.mem_used_pct]);
+    push(pag, t, [m.major_faults, m.swap_in, m.swap_out]);
+    push(psi, t, [m.pressure]);
+    push(prd, t, [m.mem_used_pct, m.predicted_mem_pct]);
+    nxt.data.labels = m.next_app.map(a => a.app);
+    nxt.data.datasets[0].data = m.next_app.map(a => a.p);
+    nxt.update();
+    document.getElementById('actions').textContent = m.actions.join('\n');
+    document.getElementById('preloads').textContent =
+      m.preloads.map(p => `#${p.id} ${p.app}  files=${p.files}  ${p.size_mb.toFixed(2)} MB`).join('\n');
+    const total = m.preloads.length;
+    const waste = total ? (100 * m.pending_waste / total).toFixed(0) : 0;
+    document.getElementById('counters').textContent =
+      `Hits: ${m.hits}\nMisses: ${m.misses}\nPreloaded: ${total}\nUnused (waste): ${m.pending_waste} (${waste}%)`;
+  } catch (e) {}
+}
+setInterval(tick, 1000); tick();
+</script></body></html>
