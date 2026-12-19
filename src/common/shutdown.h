@@ -1,17 +1,18 @@
 #pragma once
-#include <atomic>
-#include <csignal>
+#include <signal.h>
 
-// Global flags shared by all threads.
-inline std::atomic<bool> g_shutdown{false};
+// Set to 1 when Ctrl+C is pressed. All threads check this.
+inline volatile sig_atomic_t g_shutdown = 0;
 
-// Written by the forecaster/policy, read by the preloader.
-// true  = memory forecast is safe, preloading allowed.
-inline std::atomic<bool> g_forecast_safe{true};
+// Forecaster sets this. Preloader reads it.
+// 1 = memory forecast is safe, preloading is allowed.
+inline volatile sig_atomic_t g_forecast_safe = 1;
 
-inline void handle_signal(int) { g_shutdown.store(true); }
+inline void on_signal(int) {
+    g_shutdown = 1;
+}
 
 inline void install_signal_handlers() {
-    std::signal(SIGINT,  handle_signal);
-    std::signal(SIGTERM, handle_signal);
+    signal(SIGINT, on_signal);
+    signal(SIGTERM, on_signal);
 }

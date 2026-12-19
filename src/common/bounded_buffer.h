@@ -1,74 +1,76 @@
 #pragma once
-#include <vector>
-#include <mutex>
-#include <condition_variable>
-#include <chrono>
-#include <atomic>
-#include <cstdint>
+#include <pthread.h>
+#include "sample.h"
 
-// Fixed-size ring buffer. When full, the OLDEST item is dropped
-// and drop_count is incremented (producer never blocks).
-template <typename T>
+// Fixed-size buffer shared between threads.
+// If it is full, the OLDEST sample is dropped and drops is increased.
 class BoundedBuffer {
 public:
-    explicit BoundedBuffer(size_t capacity)
-        : buf_(capacity), cap_(capacity) {}
+    static const int CAP = 60;
 
-    void push(const T& item) {
-        {
-            std::lock_guard<std::mutex> lk(m_);
-            if (count_ == cap_) {          // full: drop oldest
-                head_ = (head_ + 1) % cap_;
-                --count_;
-                ++drops_;
-            }
-            buf_[(head_ + count_) % cap_] = item;
-            ++count_;
+    // Producer: add one sample (never blocks).
+    void push(const Sample& s) {
+        pthread_mutex_lock(&m);
+        if (count == CAP) {              // full: drop oldest
+            head = (head + 1) % CAP;
+            count--;
+            drops++;
         }
-        cv_.notify_one();
+        data[(head + count) % CAP] = s;
+        count++;
+        pthread_cond_signal(&cv);        // wake a waiting consumer
+        pthread_mutex_unlock(&m);
     }
 
-    // Waits up to 'timeout'. Returns false on timeout or shutdown.
-    bool pop(T& out, std::chrono::milliseconds timeout) {
-        std::unique_lock<std::mutex> lk(m_);
-        if (!cv_.wait_for(lk, timeout,
-                          [&] { return count_ > 0 || closed_; }))
+    // Consumer: wait until a sample exists, then remove it.
+    // Returns false when the buffer is closed and empty.
+    bool pop(Sample& out) {
+        pthread_mutex_lock(&m);
+        while (count == 0 && !closed)
+            pthread_cond_wait(&cv, &m);
+        if (count == 0) {
+            pthread_mutex_unlock(&m);
             return false;
-        if (count_ == 0) return false;
-        out = buf_[head_];
-        head_ = (head_ + 1) % cap_;
-        --count_;
+        }
+        out = data[head];
+        head = (head + 1) % CAP;
+        count--;
+        pthread_mutex_unlock(&m);
         return true;
     }
 
-    // Copy of the newest n items (oldest first). Does not remove them.
-    std::vector<T> latest(size_t n) {
-        std::lock_guard<std::mutex> lk(m_);
-        if (n > count_) n = count_;
-        std::vector<T> v;
-        v.reserve(n);
-        for (size_t i = count_ - n; i < count_; ++i)
-            v.push_back(buf_[(head_ + i) % cap_]);
-        return v;
+    // Copy the newest n samples into out[] (oldest first), without removing.
+    // Returns how many were copied. The forecaster will use this.
+    int latest(Sample out[], int n) {
+        pthread_mutex_lock(&m);
+        if (n > count) n = count;
+        for (int i = 0; i < n; i++)
+            out[i] = data[(head + count - n + i) % CAP];
+        pthread_mutex_unlock(&m);
+        return n;
     }
 
-    void close() {                          // wake all waiters at shutdown
-        { std::lock_guard<std::mutex> lk(m_); closed_ = true; }
-        cv_.notify_all();
+    // Called at shutdown to wake waiting threads.
+    void close() {
+        pthread_mutex_lock(&m);
+        closed = true;
+        pthread_cond_broadcast(&cv);
+        pthread_mutex_unlock(&m);
     }
 
-    uint64_t drop_count() {
-        std::lock_guard<std::mutex> lk(m_);
-        return drops_;
+    unsigned long long drop_count() {
+        pthread_mutex_lock(&m);
+        unsigned long long d = drops;
+        pthread_mutex_unlock(&m);
+        return d;
     }
 
 private:
-    std::vector<T> buf_;
-    size_t cap_;
-    size_t head_ = 0;
-    size_t count_ = 0;
-    uint64_t drops_ = 0;
-    bool closed_ = false;
-    std::mutex m_;
-    std::condition_variable cv_;
+    Sample data[CAP];
+    int head = 0;
+    int count = 0;
+    bool closed = false;
+    unsigned long long drops = 0;
+    pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+    pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
 };
