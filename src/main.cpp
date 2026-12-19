@@ -7,25 +7,9 @@
 #include "sample.h"
 #include "bounded_buffer.h"
 #include "monitor/monitor.h"
+#include "stubs.h"
 
 using namespace std;
-
-// Temporary consumer thread: prints every sample.
-// Later, the forecaster will take this place.
-void* printer_thread(void* arg) {
-    BoundedBuffer* buf = (BoundedBuffer*)arg;
-    Sample s;
-    while (buf->pop(s)) {              // waits until a sample arrives
-        cout << "#" << s.number
-             << "  cpu=" << (int)s.cpu_pct << "%"
-             << "  mem_avail=" << (int)s.mem_avail_pct() << "%"
-             << "  majflt=" << s.pgmajfault
-             << "  swpin=" << s.pswpin
-             << "  swpout=" << s.pswpout
-             << "  psi_some=" << s.psi_some_avg10 << endl;
-    }
-    return NULL;
-}
 
 int main(int argc, char* argv[]) {
     bool policy_enabled = true;
@@ -47,17 +31,29 @@ int main(int argc, char* argv[]) {
     install_signal_handlers();
 
     BoundedBuffer buffer;
+
     MonitorArgs margs;
     margs.buffer = &buffer;
 
-    pthread_t mon, prn;
+    StubArgs sargs;
+    sargs.buffer = &buffer;
+    sargs.policy_enabled = policy_enabled;
+
+    pthread_t mon, fc, pre;
+
     if (pthread_create(&mon, NULL, monitor_thread, &margs) != 0) {
         cerr << "Could not create monitor thread" << endl;
         return 1;
     }
-    if (pthread_create(&prn, NULL, printer_thread, &buffer) != 0) {
-        cerr << "Could not create printer thread" << endl;
+    if (pthread_create(&fc, NULL, fake_forecaster_thread, &sargs) != 0) {
+        cerr << "Could not create forecaster thread" << endl;
         return 1;
+    }
+    if (preload_enabled) {
+        if (pthread_create(&pre, NULL, fake_preloader_thread, &sargs) != 0) {
+            cerr << "Could not create preloader thread" << endl;
+            return 1;
+        }
     }
 
     // Main thread just waits until Ctrl+C
@@ -66,9 +62,10 @@ int main(int argc, char* argv[]) {
     }
 
     cout << "Shutting down..." << endl;
-    pthread_join(mon, NULL);   // monitor stops first
-    buffer.close();            // wake the printer
-    pthread_join(prn, NULL);
+    pthread_join(mon, NULL);        // monitor stops first
+    buffer.close();                 // wake the forecaster
+    pthread_join(fc, NULL);
+    if (preload_enabled) pthread_join(pre, NULL);
 
     cout << "Shutdown clean. Dropped samples: " << buffer.drop_count() << endl;
     return 0;
