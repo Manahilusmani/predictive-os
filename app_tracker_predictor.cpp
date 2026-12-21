@@ -252,7 +252,7 @@ vector<AppScore> predictNextApps(int dayType, int hour, const string& prevApp, d
 // Evaluation: Top-1 & Top-3 Accuracy
 // ========================
 void evaluateAccuracy() {
-    if (usageDB.size() < 20) {
+    if (usageDB.size() < 30) {
         cout << "[Eval] Not enough records to evaluate." << endl;
         return;
     }
@@ -263,9 +263,14 @@ void evaluateAccuracy() {
     int top3Hits = 0;
     int totalTests = 0;
 
-    for (size_t i = startIdx; i < usageDB.size(); i++) {
-        UsageRecord actual = usageDB[i];
-        vector<AppScore> preds = predictNextApps(actual.dayType, actual.hour, actual.prevApp, 0.0);
+for (size_t i = startIdx; i < usageDB.size(); i++) {
+    UsageRecord actual = usageDB[i];
+
+    usageDB.erase(usageDB.begin() + i);
+
+    vector<AppScore> preds = predictNextApps(actual.dayType, actual.hour, actual.prevApp, 0.0);
+
+    usageDB.insert(usageDB.begin() + i, actual);
 
         if (preds.empty()) continue;
 
@@ -301,7 +306,7 @@ void* trackerThreadFunc(void* arg) {
 
     cout << "[Tracker Thread] Started (polling every 2 seconds)..." << endl;
 
-    for (int step = 0; step < 5 && !stopFlag; step++) {
+    while (!stopFlag) {
         sleep(2);
 
         // Try real X11 active window detection first
