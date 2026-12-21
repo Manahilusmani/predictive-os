@@ -305,7 +305,7 @@ void* trackerThreadFunc(void* arg) {
     long tick = 2000;
 
     cout << "[Tracker Thread] Started (polling every 2 seconds)..." << endl;
-
+int step = 0;
     while (!stopFlag) {
         sleep(2);
 
@@ -315,6 +315,7 @@ void* trackerThreadFunc(void* arg) {
             // Fallback simulation if xdotool is not installed in VM
             string simOrder[] = {"code", "browser", "editor", "terminal", "code"};
             detected = simOrder[step % 5];
+            step++;
         }
 
         pthread_mutex_lock(&dbMutex);
