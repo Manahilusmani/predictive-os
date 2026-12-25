@@ -1,3 +1,4 @@
+
 #pragma once
 #include <atomic>
 #include <signal.h>
@@ -13,3 +14,5 @@ inline void install_signal_handlers() {
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
 }
+
+
