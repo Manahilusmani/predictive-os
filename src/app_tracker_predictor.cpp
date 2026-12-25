@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 #include <sstream>     // to split the command into words
+#include <ctime>
+#include <fstream>
 
 using namespace std;
 
@@ -128,6 +130,19 @@ void saveRecordToFile(const UsageRecord& rec) {
     fprintf(fp, "%s %d %d %ld %s\n",
             rec.app.c_str(), rec.dayType, rec.hour, rec.timestamp, rec.prevApp.c_str());
     fclose(fp);
+}
+
+void loadHistoryFromFile() {
+    ifstream inFile(DB_FILE);
+    if (!inFile.is_open()) return;
+    usageDB.clear();
+    UsageRecord rec;
+    while (inFile >> rec.app >> rec.dayType >> rec.hour >> rec.timestamp >> rec.prevApp) {
+        registerApp(rec.app);
+        registerApp(rec.prevApp);
+        usageDB.push_back(rec);
+    }
+    inFile.close();
 }
 
 void generateSyntheticHistory() {
@@ -263,14 +278,14 @@ void evaluateAccuracy() {
     int top3Hits = 0;
     int totalTests = 0;
 
-for (size_t i = startIdx; i < usageDB.size(); i++) {
-    UsageRecord actual = usageDB[i];
+    for (size_t i = startIdx; i < usageDB.size(); i++) {
+        UsageRecord actual = usageDB[i];
 
-    usageDB.erase(usageDB.begin() + i);
+        usageDB.erase(usageDB.begin() + i);
 
-    vector<AppScore> preds = predictNextApps(actual.dayType, actual.hour, actual.prevApp, 0.0);
+        vector<AppScore> preds = predictNextApps(actual.dayType, actual.hour, actual.prevApp, 0.0);
 
-    usageDB.insert(usageDB.begin() + i, actual);
+        usageDB.insert(usageDB.begin() + i, actual);
 
         if (preds.empty()) continue;
 
@@ -293,6 +308,15 @@ for (size_t i = startIdx; i < usageDB.size(); i++) {
     cout << "Top-1 Accuracy: " << top1Acc << "% (" << top1Hits << "/" << totalTests << ")" << endl;
     cout << "Top-3 Accuracy: " << top3Acc << "% (" << top3Hits << "/" << totalTests << ")" << endl;
     cout << "------------------------------------------\n" << endl;
+
+    // Log evaluation accuracy results to file
+    ofstream accFile("accuracy_results.txt", ios::app);
+    if (accFile.is_open()) {
+        accFile << "Tests: " << totalTests
+                << " | Top-1 Accuracy: " << top1Acc << "% (" << top1Hits << "/" << totalTests << ")"
+                << " | Top-3 Accuracy: " << top3Acc << "% (" << top3Hits << "/" << totalTests << ")" << endl;
+        accFile.close();
+    }
 }
 
 // ========================
@@ -300,22 +324,27 @@ for (size_t i = startIdx; i < usageDB.size(); i++) {
 // ========================
 void* trackerThreadFunc(void* arg) {
     (void)arg;
-    int simulatedHour = 10;
-    int simulatedDayType = 0;
+
     long tick = 2000;
 
     cout << "[Tracker Thread] Started (polling every 2 seconds)..." << endl;
-int step = 0;
+    int step = 0;
     while (!stopFlag) {
         sleep(2);
+        time_t now = time(0);
+        tm* ltm = localtime(&now);
+        int currentHour = ltm->tm_hour;
+        int currentDayType = (ltm->tm_wday == 0 || ltm->tm_wday == 6) ? 1 : 0;
 
         // Try real X11 active window detection first
+        bool isSimulated = false;
         string detected = getActiveAppX11();
         if (detected.empty()) {
             // Fallback simulation if xdotool is not installed in VM
             string simOrder[] = {"code", "browser", "editor", "terminal", "code"};
             detected = simOrder[step % 5];
             step++;
+            isSimulated = true;
         }
 
         pthread_mutex_lock(&dbMutex);
@@ -325,22 +354,23 @@ int step = 0;
             currentApp = detected;
 
             registerApp(currentApp);
+            if (!isSimulated) {
+                UsageRecord rec;
+                rec.app = currentApp;
+                rec.dayType = currentDayType;
+                rec.hour = currentHour;
+                rec.timestamp = tick++;
+                rec.prevApp = previousApp;
 
-            UsageRecord rec;
-            rec.app = currentApp;
-            rec.dayType = simulatedDayType;
-            rec.hour = simulatedHour;
-            rec.timestamp = tick++;
-            rec.prevApp = previousApp;
-
-            usageDB.push_back(rec);
-            saveRecordToFile(rec);
+                usageDB.push_back(rec);
+                saveRecordToFile(rec);
+            }
 
             cout << "\n[Tracker] Switch detected: " << previousApp
                  << " -> " << currentApp << endl;
 
             // Show Top-3 predictions for the NEXT app
-            vector<AppScore> preds = predictNextApps(simulatedDayType, simulatedHour, currentApp, 0.15);
+            vector<AppScore> preds = predictNextApps(currentDayType, currentHour, currentApp, 0.15);
             cout << "[Predictor] Top next-app predictions (threshold >= 0.15):" << endl;
             for (size_t i = 0; i < preds.size() && i < 3; i++) {
                 cout << "  " << (i + 1) << ". " << preds[i].app
@@ -358,8 +388,18 @@ int step = 0;
 }
 
 // ========================
-// Main
+// Exposed API & Main
 // ========================
+// Preloader and Dashboard can fetch next-app predictions using this function
+vector<AppScore> getCurrentPredictions() {
+    time_t now = time(0);
+    tm* ltm = localtime(&now);
+    int currentHour = ltm->tm_hour;
+    int currentDayType = (ltm->tm_wday == 0 || ltm->tm_wday == 6) ? 1 : 0;
+    return predictNextApps(currentDayType, currentHour, currentApp, 0.0);
+}
+
+#ifdef STANDALONE_TEST
 int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
@@ -376,10 +416,11 @@ int main(int argc, char* argv[]) {
     cout << "=== Predictive OS: App Tracker & Usage Predictor ===" << endl;
     cout << "Student: Tehreem Shafique (2024-cs-047)" << endl;
 
-    // Step 1: Generate synthetic usage history
-    generateSyntheticHistory();
+    // Step 1: Load existing persistent usage history (avoid overwriting)
+    // generateSyntheticHistory();
+    loadHistoryFromFile();
 
-    // Step 2: Evaluate Top-1 and Top-3 prediction accuracy
+    // Step 2: Evaluate Top-1 and Top-3 prediction accuracy and log to file
     evaluateAccuracy();
 
     // Step 3: Start the App Tracker thread (polls every 2 seconds)
@@ -394,3 +435,4 @@ int main(int argc, char* argv[]) {
     cout << "\nDone! Usage history saved to '" << DB_FILE << "'." << endl;
     return 0;
 }
+#endif
