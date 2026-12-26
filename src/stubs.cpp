@@ -43,21 +43,3 @@ void* fake_forecaster_thread(void* arg) {
     cout << "[forecaster] stopped" << endl;
     return NULL;
 }
-
-// Fake preloader: only "preloads" when the forecast is safe.
-void* fake_preloader_thread(void* arg) {
-    (void)arg;
-    cout << "[preloader] started (stub)" << endl;
-
-    while (!g_shutdown) {
-        sleep(3);
-        if (g_shutdown) break;
-        if (g_forecast_safe == 1)
-            cout << "[preloader] forecast safe -> would preload predicted app" << endl;
-        else
-            cout << "[preloader] forecast NOT safe -> skipping preload" << endl;
-    }
-
-    cout << "[preloader] stopped" << endl;
-    return NULL;
-}
