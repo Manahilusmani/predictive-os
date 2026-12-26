@@ -8,6 +8,8 @@
 #include "bounded_buffer.h"
 #include "monitor/monitor.h"
 #include "stubs.h"
+#include "preloader/preloader.h"
+#include "server/server.h"
 
 using namespace std;
 
@@ -39,7 +41,7 @@ int main(int argc, char* argv[]) {
     sargs.buffer = &buffer;
     sargs.policy_enabled = policy_enabled;
 
-    pthread_t mon, fc, pre;
+    pthread_t mon, fc, pre, web;
 
     if (pthread_create(&mon, NULL, monitor_thread, &margs) != 0) {
         cerr << "Could not create monitor thread" << endl;
@@ -50,10 +52,15 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     if (preload_enabled) {
-        if (pthread_create(&pre, NULL, fake_preloader_thread, &sargs) != 0) {
+        if (pthread_create(&pre, NULL, preloader_thread, NULL) != 0) {
             cerr << "Could not create preloader thread" << endl;
             return 1;
         }
+    }
+
+    if (pthread_create(&web, NULL, server_thread, NULL) != 0) {
+        cerr << "Could not create server thread" << endl;
+        return 1;
     }
 
     // Main thread just waits until Ctrl+C
@@ -66,6 +73,7 @@ int main(int argc, char* argv[]) {
     buffer.close();                 // wake the forecaster
     pthread_join(fc, NULL);
     if (preload_enabled) pthread_join(pre, NULL);
+    pthread_join(web, NULL);
 
     cout << "Shutdown clean. Dropped samples: " << buffer.drop_count() << endl;
     return 0;

@@ -6,6 +6,5 @@ struct StubArgs {
     bool policy_enabled;
 };
 
-// Temporary threads. Amna and Fakheema's real modules will replace them.
+// Temporary threads. Amna's real module will replace them.
 void* fake_forecaster_thread(void* arg);
-void* fake_preloader_thread(void* arg);
