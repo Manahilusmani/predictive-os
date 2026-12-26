@@ -1,0 +1,6 @@
+Runs: 10, file size: 201M
+Cold (ms):      4137 548 622 466 770 483 589 759 532 741 
+Preloaded (ms): 121 100 130 114 118 131 174 88 127 98 
+Median cold:      605.5 ms
+Median preloaded: 119.5 ms
+Preload waste: 1 of 3 unused (33%)
