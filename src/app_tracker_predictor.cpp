@@ -416,9 +416,15 @@ int main(int argc, char* argv[]) {
     cout << "=== Predictive OS: App Tracker & Usage Predictor ===" << endl;
     cout << "Student: Tehreem Shafique (2024-cs-047)" << endl;
 
-    // Step 1: Load existing persistent usage history (avoid overwriting)
-    // generateSyntheticHistory();
-    loadHistoryFromFile();
+   // Step 1: Generate synthetic history if --generate flag is passed or file is empty
+    if (argc > 1 && string(argv[1]) == "--generate") {
+        generateSyntheticHistory();
+    } else {
+        loadHistoryFromFile();
+        if (usageDB.empty()) {
+            generateSyntheticHistory();
+        }
+    }
 
     // Step 2: Evaluate Top-1 and Top-3 prediction accuracy and log to file
     evaluateAccuracy();
