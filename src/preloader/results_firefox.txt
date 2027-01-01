@@ -1,0 +1,5 @@
+Firefox headless start, runs: 10
+Cold (ms):      9309 4320 4818 4095 4072 4418 4298 4091 4518 4125
+Preloaded (ms): 5688 5040 4161 3670 4282 3888 3449 3716 3720 3764
+Median cold:      4309 ms
+Median preloaded: 3826 ms

@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <signal.h>
 #include <fcntl.h>
+#include <dirent.h>
 #include <cstdio>
 #include <cstdlib>
 #include "preloader.h"
@@ -130,6 +131,63 @@ static long loadFile(const string& path) {
     return fileSize > 0 ? (long)fileSize : 0;
 }
 
+// Firefox alag case hai: PATH wali "firefox" sirf launcher script ya snap ka
+// link hai, aur libxul.so chalte waqt load hoti hai is liye ldd mein nahi aati.
+// Is liye asal folder ka binary aur us ki saari .so files lete hain.
+static vector<string> firefoxFiles() {
+    const char* dirs[] = {
+        "/snap/firefox/current/usr/lib/firefox",   // Ubuntu snap
+        "/usr/lib/firefox",                        // deb package
+        "/usr/lib64/firefox",
+        "/opt/firefox"
+    };
+    for (size_t d = 0; d < sizeof(dirs) / sizeof(dirs[0]); d++) {
+        string dir = dirs[d];
+        if (access((dir + "/libxul.so").c_str(), R_OK) != 0) continue;
+
+        vector<string> files;
+        string exe = dir + "/firefox";
+        if (access(exe.c_str(), X_OK) == 0) {
+            files = findLibs(exe);              // system libraries
+            files.insert(files.begin(), exe);
+        }
+        DIR* folder = opendir(dir.c_str());
+        if (!folder) return files;
+        struct dirent* entry;
+        while ((entry = readdir(folder)) != NULL) {
+            string name = entry->d_name;
+            bool lib = name.size() > 3 && name.compare(name.size() - 3, 3, ".so") == 0;
+            if (!lib && name != "omni.ja") continue;
+            string full = dir + "/" + name;
+            bool dup = false;
+            for (size_t i = 0; i < files.size(); i++) if (files[i] == full) dup = true;
+            if (!dup) files.push_back(full);
+        }
+        closedir(folder);
+        return files;
+    }
+    return vector<string>();
+}
+
+// kisi app ki woh files jo cache mein leni hain
+static vector<string> appFiles(const string& app) {
+    if (app == "firefox") return firefoxFiles();
+    vector<string> files;
+    string exe = validName(app) ? findExecutable(app) : "";
+    if (exe.empty()) return files;
+    files = findLibs(exe);
+    files.insert(files.begin(), exe);
+    return files;
+}
+
+// xdotool active window na bata sake to predictor farzi (simulated) switches
+// banata hai. Unhein hit/miss mein nahi ginna.
+static bool realSwitchDetection() {
+    char* args[] = {(char*)"xdotool", (char*)"getactivewindow",
+                    (char*)"getwindowname", NULL};
+    return !runCommand(args).empty();
+}
+
 bool preload_request(const string& app, PreloadEntry& e, string& reason) {
     e.id = 0; e.app = app; e.files = 0; e.sizeMB = 0;
 
@@ -137,14 +195,11 @@ bool preload_request(const string& app, PreloadEntry& e, string& reason) {
         reason = "forecast not safe, preload skipped";
         return false;
     }
-    string exe = validName(app) ? findExecutable(app) : "";
-    if (exe.empty()) {
+    vector<string> files = appFiles(app);
+    if (files.empty()) {
         reason = "app not found";
         return false;
     }
-
-    vector<string> files = findLibs(exe);
-    files.insert(files.begin(), exe);
 
     long total = 0;
     for (size_t i = 0; i < files.size(); i++) {
@@ -260,7 +315,12 @@ void* preloader_thread(void*) {
         pthread_mutex_unlock(&dbMutex);
         if (now == lastApp) continue;          // app change hone par hi kaam
 
-        if (!lastApp.empty()) preload_launch(toExecutable(now));
+        if (!lastApp.empty()) {
+            if (realSwitchDetection())
+                preload_launch(toExecutable(now));
+            else
+                dashboard_log_action("simulated switch to " + now + ", not counted");
+        }
         lastApp = now;
 
         vector<NextApp> next = preload_next_apps();
