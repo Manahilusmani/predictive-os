@@ -1,0 +1,7 @@
+=== Predictive OS: App Tracker & Usage Predictor ===
+Student: Tehreem Shafique (2024-cs-047)
+[Generator] Created 120 synthetic usage records in usage_history.txt
+
+--- Evaluation Results (Last 30 transitions) ---
+Top-1 Accuracy: 63.3333% (19/30)
+Top-3 Accuracy: 96.6667% (29/30)
