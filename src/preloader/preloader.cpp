@@ -24,6 +24,7 @@ struct AppScore {                     // uski file wala same struct
 };
 vector<AppScore> getCurrentPredictions() __attribute__((weak));
 void loadHistoryFromFile() __attribute__((weak));
+void generateSyntheticHistory() __attribute__((weak));
 void* trackerThreadFunc(void*) __attribute__((weak));
 extern pthread_mutex_t dbMutex __attribute__((weak));
 extern volatile sig_atomic_t stopFlag __attribute__((weak));
@@ -291,7 +292,11 @@ void* preloader_thread(void*) {
     bool tracking = false;
     if (predictorAvailable() && loadHistoryFromFile && trackerThreadFunc
         && &stopFlag && &currentApp) {
-        loadHistoryFromFile();
+        if (access("usage_history.txt", F_OK) != 0 && generateSyntheticHistory) {
+    generateSyntheticHistory();
+} else {
+    loadHistoryFromFile();
+}
         tracking = pthread_create(&tracker, NULL, trackerThreadFunc, NULL) == 0;
     } else {
         cout << "[preloader] predictor not linked, auto preload off" << endl;
